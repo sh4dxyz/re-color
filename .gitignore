@@ -1,0 +1,3 @@
+build/
+.companion-cache/
+*.user
