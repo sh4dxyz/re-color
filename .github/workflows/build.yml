@@ -9,9 +9,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+        shell: bash
+        run: |
+          set +e
+          cmake -B build -G "Visual Studio 17 2022" -A x64 > cfg.log 2>&1
+          rc=$?
+          cat cfg.log
+          if [ $rc -ne 0 ]; then echo "::error title=configure::$(tail -c 1800 cfg.log | tr '\n' '|' | tr -d '\r')"; exit $rc; fi
       - name: Build
-        run: cmake --build build --config Release --target Recolor_VST3 --parallel
+        shell: bash
+        run: |
+          set +e
+          cmake --build build --config Release --target Recolor_VST3 --parallel > build.log 2>&1
+          rc=$?
+          tail -50 build.log
+          if [ $rc -ne 0 ]; then echo "::error title=build::$(grep -E 'error|Error' build.log | head -15 | cut -c1-300 | tr '\n' '|' | tr -d '\r')"; exit $rc; fi
       - name: Installer (Inno Setup)
         shell: pwsh
         run: |
@@ -24,13 +36,23 @@ jobs:
           path: installer/Output/*.exe
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Build (universal)
+      - name: Configure
         run: |
-          cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-          cmake --build build --config Release --target Recolor_VST3 Recolor_AU --parallel
+          set +e
+          cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" > cfg.log 2>&1
+          rc=$?
+          cat cfg.log
+          if [ $rc -ne 0 ]; then echo "::error title=configure::$(tail -c 1800 cfg.log | tr '\n' '|')"; exit $rc; fi
+      - name: Build
+        run: |
+          set +e
+          cmake --build build --config Release --target Recolor_VST3 Recolor_AU --parallel > build.log 2>&1
+          rc=$?
+          tail -50 build.log
+          if [ $rc -ne 0 ]; then echo "::error title=build::$(grep -E 'error:' build.log | head -15 | cut -c1-300 | tr '\n' '|')"; exit $rc; fi
       - name: Package .pkg
         env:
           INSTALLER_CERT: ${{ secrets.MAC_INSTALLER_CERT_BASE64 }}
