@@ -11,7 +11,7 @@ AudioProcessorValueTreeState::ParameterLayout RecolorProcessor::createLayout()
 {
     using P = AudioParameterFloat;
     std::vector<std::unique_ptr<RangedAudioParameter>> p;
-    p.push_back (std::make_unique<P> (ParameterID { "speed", 1 }, "LFO Speed", NormalisableRange<float> (0.99f, 12.f), 6.5f));
+    p.push_back (std::make_unique<P> (ParameterID { "speed", 1 }, "LFO Speed", NormalisableRange<float> (0.99f, 12.f), 7.5f));
     p.push_back (std::make_unique<P> (ParameterID { "position", 1 }, "LFO Position", NormalisableRange<float> (0.f, 1.f), 1.f));
     p.push_back (std::make_unique<P> (ParameterID { "skew", 1 }, "Skew", NormalisableRange<float> (0.01f, 4.f, 0.f, 0.5f), 1.f));
     p.push_back (std::make_unique<P> (ParameterID { "gate", 1 }, "Spectral Gate", NormalisableRange<float> (0.f, 1.f), 0.f));
@@ -24,7 +24,7 @@ AudioProcessorValueTreeState::ParameterLayout RecolorProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "bands", 1 }, "Bands", StringArray { "256", "512", "1024" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "quality", 1 }, "Quality", StringArray { "2x", "4x" }, 1));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "lfoShape", 1 }, "LFO Shape", StringArray { "Saw", "Triangle", "Sine" }, 1));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "sync", 1 }, "Sync", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "sync", 1 }, "Sync", true));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "reverse", 1 }, "Direction", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "motion", 1 }, "Motion", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "glitchy", 1 }, "Draw Mode Glitchy", false));
@@ -129,10 +129,9 @@ void RecolorProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     double rateHz;
     const float speed = get ("speed");
     if (get ("sync") > 0.5f)
-    {
-        rateHz = (bpm / 60.0) / recolor::kSyncBeats[recolor::syncIndex (speed)];
-    }
-    else rateHz = speed;
+        rateHz = (bpm / 60.0 / 4.0) * recolor::kSyncMult[recolor::syncIndex (speed)];
+    else
+        rateHz = recolor::freeRateHz (speed);
     const double dir = get ("reverse") > 0.5f ? -1.0 : 1.0;
     fp.lfoIncPerHop = dir * rateHz * (double) eng.getHop() / sr;
     eng.setParams (fp);

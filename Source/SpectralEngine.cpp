@@ -60,13 +60,21 @@ float SpectralEngine::readCurve (float x) const noexcept
     const float* c = params.curve;
     if (c == nullptr) return 0.f;
     x = juce::jlimit (0.f, 0.99999f, x);
+    float v;
     if (params.glitchy)
-        return c[(int) (x * (float) kCurvePoints)];
-    const float f = x * (float) (kCurvePoints - 1);
-    const int i0 = (int) f;
-    const int i1 = juce::jmin (i0 + 1, kCurvePoints - 1);
-    const float t = f - (float) i0;
-    return c[i0] + (c[i1] - c[i0]) * t;
+    {
+        v = c[(int) (x * (float) kCurvePoints)];
+    }
+    else
+    {
+        const float f = x * (float) (kCurvePoints - 1);
+        const int i0 = (int) f;
+        const int i1 = juce::jmin (i0 + 1, kCurvePoints - 1);
+        const float t = f - (float) i0;
+        v = c[i0] + (c[i1] - c[i0]) * t;
+    }
+    // "Time Skew" in the original = exponent applied to the drawn values (scale 0 1 0 1 skew)
+    return params.skew != 1.f ? std::pow (juce::jmax (v, 0.f), params.skew) : v;
 }
 
 void SpectralEngine::buildMask()
@@ -75,11 +83,13 @@ void SpectralEngine::buildMask()
     const float scNorm = 1.f / ((float) bins * (bins > 1000 ? 0.0425f : 0.0625f));
     const float invBins = 1.f / (float) bins;
 
+    // the gen~ phasor keeps running across the bins of a frame: small phase gradient along the spectrum
+    const float binInc = (float) (params.lfoIncPerHop / (double) bins);
+
     for (int i = 0; i < bins; ++i)
     {
-        float x = (float) i * invBins;
-        if (params.skew != 1.f)
-            x = std::pow (x, params.skew);
+        const float x = (float) i * invBins;
+        const float li = lfo + (float) i * binInc;
 
         float m;
         if (params.morph)
@@ -88,14 +98,12 @@ void SpectralEngine::buildMask()
         }
         else if (params.motion == 0)
         {
-            m = lfoShapeFn (lfo + readCurve (x), params.lfoShape);
+            m = lfoShapeFn (li + readCurve (x), params.lfoShape);
         }
         else
         {
-            float p = std::fmod ((float) i + lfoShapeFn (lfo, params.lfoShape) * (float) bins, (float) (bins - 1));
-            float xs = p * invBins;
-            if (params.skew != 1.f) xs = std::pow (xs, params.skew);
-            m = readCurve (xs);
+            const float p = std::fmod ((float) i + lfoShapeFn (li, params.lfoShape) * (float) bins, (float) (bins - 1));
+            m = readCurve (p * invBins);
         }
         mask[(size_t) i] = (m > params.gate) ? m : 0.f;
     }

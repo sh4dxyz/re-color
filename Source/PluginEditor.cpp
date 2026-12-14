@@ -119,7 +119,7 @@ void CurveEditor::fillShape (int kind)
 }
 
 //==============================================================================
-static String pct (float v) { return String (v, 0) + " %"; }
+static String pct (float v) { return String (roundToInt (v)) + " %"; }
 
 RecolorEditor::RecolorEditor (RecolorProcessor& p)
     : AudioProcessorEditor (&p), proc (p), curve (p),
@@ -132,16 +132,16 @@ RecolorEditor::RecolorEditor (RecolorProcessor& p)
                  return String ((double) f * proc.hopSamples.load() / proc.sampleRateHz.load() * 1000.0, 2) + " ms"; },
              ParamText::Inline, 50),
       zoom (par ("zoom"), "Zoom", pct, ParamText::Inline, 44),
-      skew (par ("skew"), "Time Skew", [] (float v) { return String (v * 100.f, 0) + " %"; }, ParamText::Stacked),
-      drawMode (par ("glitchy"), "Draw Mode", { "Normal", "Glitchy" }, 62, true),
-      bands (par ("bands"), "Bands", { "256", "512", "1024" }, 46),
-      morph (par ("morph"), "Morph", { "Off", "On" }, false, 56),
-      quality (par ("quality"), "Quality", { "Low", "High" }, false, 60),
+      skew (par ("skew"), "Time Skew", [] (float v) { return String (roundToInt (v * 100.f)) + " %"; }, ParamText::Stacked),
+      drawMode (par ("glitchy"), "Draw Mode", { "Normal", "Glitchy" }, 56, true),
+      bands (par ("bands"), "Bands", { "256", "512", "1024" }, 44),
+      morph (par ("morph"), "Morph", { "Off", "On" }, false, 50),
+      quality (par ("quality"), "Quality", { "Low", "High" }, false, 56),
       direction (par ("reverse"), "Direction", { "Forward", "Reverse" }, true),
       timing (par ("sync"), "Timing", { "Free", "Sync" }, true, 70, Justification::centredRight),
-      gate (par ("gate"), "Spectral Gate", [] (float v) { return String (v * 100.f, 0) + "%"; }),
-      position (par ("position"), "LFO Position", [] (float v) { return String (v * 100.f, 0) + "%"; }),
-      shapeFreq (par ("shapeFreq"), "Shape Freq", [] (float v) { return String (v * 100.f, 0) + "%"; }),
+      gate (par ("gate"), "Spectral Gate", [] (float v) { return String (roundToInt (v * 100.f)) + "%"; }),
+      position (par ("position"), "LFO Position", [] (float v) { return String (roundToInt (v * 100.f)) + "%"; }),
+      shapeFreq (par ("shapeFreq"), "Shape Freq", [] (float v) { return String (roundToInt (v * 100.f)) + "%"; }),
       speed (par ("speed"), "Speed", [this] (float v) -> String {
                  if (proc.apvts.getRawParameterValue ("sync")->load() > 0.5f)
                      return String (recolor::kSyncLabels[recolor::syncIndex (v)]);
@@ -175,7 +175,7 @@ RecolorEditor::RecolorEditor (RecolorProcessor& p)
     save.onClick = [this] { saveShape(); };
     load.onClick = [this] { loadShape(); };
 
-    setSize (640, 470);
+    setSize (640, 510);
 }
 
 void RecolorEditor::saveShape()
@@ -236,20 +236,20 @@ void RecolorEditor::resized()
     out.setBounds (R - 100, 14, 100, 26);
     mix.setBounds (R - 100 - 20 - 110, 14, 110, 26);
 
-    attack.setBounds (200, 54, 150, 20);
-    decay.setBounds (370, 54, 140, 20);
-    drawMode.setBounds (R - 230, 54, 230, 20);
+    attack.setBounds (160, 54, 118, 20);
+    decay.setBounds (290, 54, 112, 20);
+    drawMode.setBounds (R - 210, 54, 210, 20);
 
     curve.setBounds (L, 84, R - L, 138);
 
     zoom.setBounds (L, 230, 120, 20);
-    morph.setBounds (250, 230, 110, 20);
-    quality.setBounds (375, 230, 120, 20);
-    bands.setBounds (R - 230, 230, 230, 20);
+    morph.setBounds (180, 230, 100, 20);
+    quality.setBounds (292, 230, 112, 20);
+    bands.setBounds (R - 200, 230, 200, 20);
 
     const int colW = 188, gap = (R - L - 3 * colW) / 2;
     const int x0 = L, x1 = L + colW + gap, x2 = L + 2 * (colW + gap);
-    const int rowY[3] = { 266, 340, 414 };
+    const int rowY[3] = { 266, 344, 422 };
 
     // row A
     gate.setBounds (x0, rowY[0], colW, 44);
