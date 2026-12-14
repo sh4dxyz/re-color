@@ -2,40 +2,85 @@
 using namespace juce;
 
 //==============================================================================
-CurveEditor::CurveEditor (RecolorProcessor& p) : proc (p) { startTimerHz (30); }
+CurveEditor::CurveEditor (RecolorProcessor& p) : proc (p)
+{
+    startTimerHz (60);
+}
+
+float CurveEditor::zoomFraction() const
+{
+    return jlimit (0.01f, 1.f, proc.apvts.getRawParameterValue ("zoom")->load() / 100.f);
+}
+
+void CurveEditor::timerCallback()
+{
+    const int n = recolor::kCurvePoints;
+    const float z = zoomFraction();
+    const float w = (float) getWidth();
+    for (int i = 0; i < n; ++i)
+    {
+        shown[i] += (proc.curve[(size_t) i].load() - shown[i]) * 0.35f;
+        live[i]  += (proc.maskView[(size_t) i].load() - live[i]) * 0.5f;
+
+        float target = 1.f;
+        if (hovering)
+        {
+            const float x = ((float) i + 0.5f) / (float) n / z * w;
+            const float d = (x - hoverX) / 26.f;
+            target = 1.f + 2.4f * std::exp (-d * d);
+        }
+        dotScale[i] += (target - dotScale[i]) * 0.3f;
+    }
+    repaint();
+}
 
 void CurveEditor::paint (Graphics& g)
 {
-    auto r = getLocalBounds().toFloat();
-    g.setColour (ui::panel);
-    g.fillRoundedRectangle (r, 4.f);
-    g.setColour (ui::edge);
-    g.drawRoundedRectangle (r.reduced (0.5f), 4.f, 1.f);
-
-    auto area = r.reduced (4.f);
     const int n = recolor::kCurvePoints;
-    const float w = area.getWidth() / (float) n;
-    Path line;
+    const float z = zoomFraction();
+    auto area = getLocalBounds().toFloat();
+    const float baseY = area.getBottom() - 3.f;
+    const float top = area.getY() + 6.f;
+    const float colW = area.getWidth() / ((float) n * z);
+
     for (int i = 0; i < n; ++i)
     {
-        const float v = proc.curve[(size_t) i].load();
-        const float h = v * area.getHeight();
-        auto bar = Rectangle<float> (area.getX() + i * w, area.getBottom() - h, jmax (1.f, w - 0.5f), h);
-        g.setColour (ui::accent.withAlpha (0.28f));
-        g.fillRect (bar);
-        const float y = area.getBottom() - h;
-        if (i == 0) line.startNewSubPath (area.getX(), y); else line.lineTo (area.getX() + i * w, y);
+        const float xn = ((float) i + 0.5f) / (float) n / z;
+        if (xn > 1.f) break;
+        const float x = area.getX() + xn * area.getWidth();
+
+        // gate line: gaps where the band is muted
+        const float m = proc.maskView[(size_t) i].load();
+        if (m > 0.001f)
+        {
+            g.setColour (ui::amber.withAlpha (0.45f + 0.55f * jmin (1.f, live[i])));
+            g.fillRect (x - colW * 0.5f, baseY - 1.f, colW + 0.5f, 2.f);
+        }
+
+        // drawn curve
+        const float y = baseY - 4.f - shown[i] * (baseY - 4.f - top);
+        const float rad = 1.7f * dotScale[i];
+        g.setColour (ui::teal.withAlpha (jlimit (0.45f, 1.f, 0.55f + 0.2f * dotScale[i])));
+        g.fillEllipse (x - rad, y - rad, rad * 2.f, rad * 2.f);
+
+        // animated live gain
+        if (m > 0.001f)
+        {
+            const float yl = baseY - 4.f - jlimit (0.f, 1.f, live[i]) * (baseY - 4.f - top);
+            g.setColour (ui::cream.withAlpha (0.85f));
+            g.fillEllipse (x - 1.2f, yl - 1.2f, 2.4f, 2.4f);
+        }
     }
-    g.setColour (ui::accent);
-    g.strokePath (line, PathStrokeType (1.6f));
 }
 
 void CurveEditor::paintAt (const MouseEvent& e)
 {
-    auto area = getLocalBounds().toFloat().reduced (4.f);
     const int n = recolor::kCurvePoints;
-    const int idx = jlimit (0, n - 1, (int) ((e.position.x - area.getX()) / area.getWidth() * (float) n));
-    float v = jlimit (0.f, 1.f, 1.f - (e.position.y - area.getY()) / area.getHeight());
+    const float z = zoomFraction();
+    auto area = getLocalBounds().toFloat();
+    const int idx = jlimit (0, n - 1, (int) (e.position.x / area.getWidth() * z * (float) n));
+    const float top = area.getY() + 6.f, bottom = area.getBottom() - 7.f;
+    float v = jlimit (0.f, 1.f, (bottom - e.position.y) / (bottom - top));
     if (proc.apvts.getRawParameterValue ("snap")->load() > 0.5f)
         v = std::round (v * 16.f) / 16.f;
 
@@ -48,16 +93,11 @@ void CurveEditor::paintAt (const MouseEvent& e)
         proc.curve[(size_t) i].store (v0 + (v - v0) * jlimit (0.f, 1.f, t));
     }
     lastIdx = idx; lastVal = v;
-    repaint();
 }
-
-void CurveEditor::mouseDown (const MouseEvent& e) { lastIdx = -1; paintAt (e); }
-void CurveEditor::mouseDrag (const MouseEvent& e) { paintAt (e); }
-void CurveEditor::mouseDoubleClick (const MouseEvent&) { fillShape (4); }
 
 void CurveEditor::fillShape (int kind)
 {
-    const float f = proc.apvts.getRawParameterValue ("shapeFreq")->load();
+    const float f = 0.01f + 159.99f * proc.apvts.getRawParameterValue ("shapeFreq")->load();
     const bool snap = proc.apvts.getRawParameterValue ("snap")->load() > 0.5f;
     Random rng;
     for (int i = 0; i < recolor::kCurvePoints; ++i)
@@ -76,170 +116,177 @@ void CurveEditor::fillShape (int kind)
         if (snap) v = std::round (v * 16.f) / 16.f;
         proc.curve[(size_t) i].store (v);
     }
-    repaint();
 }
 
 //==============================================================================
-RecolorEditor::LNF::LNF()
-{
-    setColour (Label::textColourId, ui::text);
-    setColour (TextButton::buttonColourId, ui::panel);
-    setColour (TextButton::buttonOnColourId, ui::accent);
-    setColour (TextButton::textColourOffId, ui::text);
-    setColour (TextButton::textColourOnId, ui::bg);
-    setColour (ComboBox::backgroundColourId, ui::panel);
-    setColour (ComboBox::textColourId, ui::text);
-    setColour (ComboBox::outlineColourId, ui::edge);
-    setColour (ComboBox::arrowColourId, ui::accent);
-    setColour (PopupMenu::backgroundColourId, ui::panel);
-    setColour (PopupMenu::textColourId, ui::text);
-    setColour (PopupMenu::highlightedBackgroundColourId, ui::accent);
-    setColour (PopupMenu::highlightedTextColourId, ui::bg);
-}
-
-void RecolorEditor::LNF::drawLinearSlider (Graphics& g, int x, int y, int w, int h, float pos, float, float,
-                                           Slider::SliderStyle, Slider& s)
-{
-    auto r = Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (0.f, 3.f);
-    g.setColour (ui::panel);
-    g.fillRoundedRectangle (r, 3.f);
-    g.setColour (s.isEnabled() ? ui::accent2 : ui::dim);
-    g.fillRoundedRectangle (r.withWidth (jmax (3.f, pos - r.getX())), 3.f);
-    g.setColour (ui::edge);
-    g.drawRoundedRectangle (r.reduced (0.5f), 3.f, 1.f);
-    g.setColour (ui::text);
-    g.setFont (Font (FontOptions (11.f)));
-    g.drawText (s.getTextFromValue (s.getValue()), r.reduced (6.f, 0.f), Justification::centredRight);
-}
-
-void RecolorEditor::addSlider (LabelledSlider& ls, const String& id, const String& name, const String& suffix)
-{
-    ls.slider.setLookAndFeel (&lnf);
-    ls.slider.setPopupDisplayEnabled (false, false, nullptr);
-    ls.slider.setTextValueSuffix (suffix);
-    ls.slider.setNumDecimalPlacesToDisplay (2);
-    addAndMakeVisible (ls.slider);
-    ls.label.setText (name, dontSendNotification);
-    ls.label.setFont (Font (FontOptions (11.f)));
-    ls.label.setColour (Label::textColourId, ui::dim);
-    ls.label.setInterceptsMouseClicks (false, false);
-    addAndMakeVisible (ls.label);
-    ls.att = std::make_unique<SliderParameterAttachment> (*proc.apvts.getParameter (id), ls.slider);
-}
-
-void RecolorEditor::addToggle (TextButton& b, std::unique_ptr<ButtonParameterAttachment>& a, const String& id, const String& name)
-{
-    b.setButtonText (name);
-    b.setClickingTogglesState (true);
-    b.setLookAndFeel (&lnf);
-    addAndMakeVisible (b);
-    a = std::make_unique<ButtonParameterAttachment> (*proc.apvts.getParameter (id), b);
-}
-
-void RecolorEditor::addCombo (ComboBox& c, std::unique_ptr<ComboBoxParameterAttachment>& a, const String& id, const StringArray& items)
-{
-    c.addItemList (items, 1);
-    c.setLookAndFeel (&lnf);
-    addAndMakeVisible (c);
-    a = std::make_unique<ComboBoxParameterAttachment> (*proc.apvts.getParameter (id), c);
-}
+static String pct (float v) { return String (v, 0) + " %"; }
 
 RecolorEditor::RecolorEditor (RecolorProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), curve (p)
+    : AudioProcessorEditor (&p), proc (p), curve (p),
+      mix (par ("mix"), "Mix", pct, ParamText::Inline, 38),
+      out (par ("gain"), "Out", [] (float v) { return String (v, 1) + " dB"; }, ParamText::Inline, 34),
+      attack (par ("attack"), "Attack", [this] (float f) {
+                  return String ((double) f * proc.hopSamples.load() / proc.sampleRateHz.load() * 1000.0, 2) + " ms"; },
+              ParamText::Inline, 56),
+      decay (par ("decay"), "Decay", [this] (float f) {
+                 return String ((double) f * proc.hopSamples.load() / proc.sampleRateHz.load() * 1000.0, 2) + " ms"; },
+             ParamText::Inline, 50),
+      zoom (par ("zoom"), "Zoom", pct, ParamText::Inline, 44),
+      skew (par ("skew"), "Time Skew", [] (float v) { return String (v * 100.f, 0) + " %"; }, ParamText::Stacked),
+      drawMode (par ("glitchy"), "Draw Mode", { "Normal", "Glitchy" }, 62, true),
+      bands (par ("bands"), "Bands", { "256", "512", "1024" }, 46),
+      morph (par ("morph"), "Morph", { "Off", "On" }, false, 56),
+      quality (par ("quality"), "Quality", { "Low", "High" }, false, 60),
+      direction (par ("reverse"), "Direction", { "Forward", "Reverse" }, true),
+      timing (par ("sync"), "Timing", { "Free", "Sync" }, true, 70, Justification::centredRight),
+      gate (par ("gate"), "Spectral Gate", [] (float v) { return String (v * 100.f, 0) + "%"; }),
+      position (par ("position"), "LFO Position", [] (float v) { return String (v * 100.f, 0) + "%"; }),
+      shapeFreq (par ("shapeFreq"), "Shape Freq", [] (float v) { return String (v * 100.f, 0) + "%"; }),
+      speed (par ("speed"), "Speed", [this] (float v) -> String {
+                 if (proc.apvts.getRawParameterValue ("sync")->load() > 0.5f)
+                     return String (recolor::kSyncLabels[recolor::syncIndex (v)]);
+                 return String (v, 2) + " Hz"; }),
+      lfoAtt (par ("lfoShape"), [this] (float v) {
+                  const int i = roundToInt (v);   // 0 saw, 1 triangle, 2 sine
+                  lfoTri.setSelected (i == 1); lfoSaw.setSelected (i == 0); lfoSine.setSelected (i == 2); }),
+      motionAtt (par ("motion"), [this] (float v) {
+                  motionDown.setSelected (v < 0.5f); motionRight.setSelected (v >= 0.5f); }),
+      syncWatch (par ("sync"), [this] (float) { speed.repaint(); })
 {
-    setLookAndFeel (&lnf);
-    addAndMakeVisible (curve);
+    for (Component* c : std::initializer_list<Component*> { &curve, &mix, &out, &attack, &decay, &zoom, &skew, &drawMode, &bands,
+                                                              &morph, &quality, &direction, &timing, &gate, &position, &shapeFreq, &speed,
+                                                              &lfoTri, &lfoSaw, &lfoSine, &motionDown, &motionRight,
+                                                              &shSine, &shSaw, &shSquare, &shNoise, &shReset, &save, &load })
+        addAndMakeVisible (c);
 
-    addSlider (speed, "speed", "Speed");
-    addSlider (position, "position", "Position");
-    addSlider (skew, "skew", "Skew");
-    addSlider (gate, "gate", "Gate");
-    addSlider (attack, "attack", "Attack");
-    addSlider (decay, "decay", "Decay");
-    addSlider (gain, "gain", "Gain", " dB");
-    addSlider (mix, "mix", "Mix", " %");
-    addSlider (shapeFreq, "shapeFreq", "Shape Freq");
+    lfoTri.onClick  = [this] { lfoAtt.setValueAsCompleteGesture (1.f); };
+    lfoSaw.onClick  = [this] { lfoAtt.setValueAsCompleteGesture (0.f); };
+    lfoSine.onClick = [this] { lfoAtt.setValueAsCompleteGesture (2.f); };
+    motionDown.onClick  = [this] { motionAtt.setValueAsCompleteGesture (0.f); };
+    motionRight.onClick = [this] { motionAtt.setValueAsCompleteGesture (1.f); };
+    lfoAtt.sendInitialUpdate();
+    motionAtt.sendInitialUpdate();
 
-    addToggle (sync, aSync, "sync", "Sync");
-    addToggle (reverse, aReverse, "reverse", "Reverse");
-    addToggle (motion, aMotion, "motion", "Scroll");
-    addToggle (glitchy, aGlitchy, "glitchy", "Glitchy");
-    addToggle (morph, aMorph, "morph", "Morph");
-    addToggle (snap, aSnap, "snap", "Snap");
+    shSine.onClick   = [this] { curve.fillShape (0); };
+    shSaw.onClick    = [this] { curve.fillShape (1); };
+    shSquare.onClick = [this] { curve.fillShape (2); };
+    shNoise.onClick  = [this] { curve.fillShape (3); };
+    shReset.onClick  = [this] { curve.fillShape (4); };
+    save.onClick = [this] { saveShape(); };
+    load.onClick = [this] { loadShape(); };
 
-    addCombo (bands, aBands, "bands", { "256", "512", "1024" });
-    addCombo (quality, aQuality, "quality", { "2x", "4x" });
-    addCombo (lfoShape, aShape, "lfoShape", { "Saw", "Triangle", "Sine" });
-
-    for (auto* b : { &bSine, &bSaw, &bSquare, &bNoise, &bReset })
-    {
-        b->setLookAndFeel (&lnf);
-        addAndMakeVisible (*b);
-    }
-    bSine.onClick   = [this] { curve.fillShape (0); };
-    bSaw.onClick    = [this] { curve.fillShape (1); };
-    bSquare.onClick = [this] { curve.fillShape (2); };
-    bNoise.onClick  = [this] { curve.fillShape (3); };
-    bReset.onClick  = [this] { curve.fillShape (4); };
-
-    setSize (620, 330);
+    setSize (640, 470);
 }
 
-RecolorEditor::~RecolorEditor()
+void RecolorEditor::saveShape()
 {
-    for (auto* s : { &speed, &position, &skew, &gate, &attack, &decay, &gain, &mix, &shapeFreq })
-        s->slider.setLookAndFeel (nullptr);
-    for (auto* b : { &sync, &reverse, &motion, &glitchy, &morph, &snap, &bSine, &bSaw, &bSquare, &bNoise, &bReset })
-        b->setLookAndFeel (nullptr);
-    for (auto* c : { &bands, &quality, &lfoShape }) c->setLookAndFeel (nullptr);
-    setLookAndFeel (nullptr);
+    chooser = std::make_unique<FileChooser> ("Save shape", File::getSpecialLocation (File::userDocumentsDirectory), "*.rcshape");
+    chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (f == File()) return;
+                              f = f.withFileExtension ("rcshape");
+                              String s;
+                              for (auto& c : proc.curve) s << String (c.load(), 5) << "\n";
+                              f.replaceWithText (s);
+                          });
+}
+
+void RecolorEditor::loadShape()
+{
+    chooser = std::make_unique<FileChooser> ("Load shape", File::getSpecialLocation (File::userDocumentsDirectory), "*.rcshape");
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                          [this] (const FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (! f.existsAsFile()) return;
+                              StringArray lines;
+                              lines.addLines (f.loadFileAsString());
+                              std::vector<float> v;
+                              for (auto& l : lines) if (l.trim().isNotEmpty()) v.push_back (l.getFloatValue());
+                              proc.setCurveFromVector (v);
+                          });
 }
 
 void RecolorEditor::paint (Graphics& g)
 {
-    g.fillAll (ui::bg);
-    g.setColour (ui::accent);
-    g.setFont (Font (FontOptions (16.f, Font::bold)));
-    g.drawText ("re/color", 12, 6, 120, 24, Justification::centredLeft);
+    g.setGradientFill (ColourGradient (ui::bg1, 0.f, 0.f, ui::bg2, 0.f, (float) getHeight(), false));
+    g.fillAll();
+
+    g.setColour (ui::text);
+    g.setFont (ui::font (26.f, true));
+    g.drawText ("re/color", 18, 10, 200, 34, Justification::centredLeft);
+
+    g.setColour (ui::text);
+    g.setFont (ui::font (15.f, true));
+    g.drawText ("Frequency Bands", 18, 54, 140, 20, Justification::centredLeft);
+
     g.setColour (ui::dim);
-    g.setFont (Font (FontOptions (10.f)));
-    g.drawText ("spectral phaser / vocoder", 90, 8, 200, 20, Justification::centredLeft);
+    g.setFont (ui::font (17.f));
+    g.drawText ("LFO Shape", lblLfo, Justification::centred);
+    g.drawText ("Shape", lblShape, Justification::centredLeft);
+    g.drawText ("Motion", lblMotion, Justification::centred);
 }
 
 void RecolorEditor::resized()
 {
-    auto r = getLocalBounds().reduced (10);
-    auto top = r.removeFromTop (26);
-    top.removeFromLeft (200);
-    for (auto* b : { &sync, &reverse, &motion, &glitchy, &morph })
-        b->setBounds (top.removeFromLeft (62).reduced (2));
-    lfoShape.setBounds (top.removeFromRight (80).reduced (2));
-    quality.setBounds (top.removeFromRight (50).reduced (2));
-    bands.setBounds (top.removeFromRight (62).reduced (2));
+    const int L = 18, R = getWidth() - 18;
 
-    curve.setBounds (r.removeFromTop (130));
-    r.removeFromTop (6);
+    out.setBounds (R - 100, 14, 100, 26);
+    mix.setBounds (R - 100 - 20 - 110, 14, 110, 26);
 
-    auto shapes = r.removeFromTop (24);
-    for (auto* b : { &bSine, &bSaw, &bSquare, &bNoise, &bReset })
-        b->setBounds (shapes.removeFromLeft (62).reduced (2));
-    snap.setBounds (shapes.removeFromLeft (56).reduced (2));
-    shapeFreq.label.setBounds (shapes.removeFromLeft (70));
-    shapeFreq.slider.setBounds (shapes.reduced (2));
-    r.removeFromTop (8);
+    attack.setBounds (200, 54, 150, 20);
+    decay.setBounds (370, 54, 140, 20);
+    drawMode.setBounds (R - 230, 54, 230, 20);
 
-    const int colW = r.getWidth() / 2;
-    auto left = r.removeFromLeft (colW).reduced (4, 0);
-    auto right = r.reduced (4, 0);
-    LabelledSlider* L[] = { &speed, &position, &skew, &gate };
-    LabelledSlider* R[] = { &attack, &decay, &gain, &mix };
-    for (int i = 0; i < 4; ++i)
+    curve.setBounds (L, 84, R - L, 138);
+
+    zoom.setBounds (L, 230, 120, 20);
+    morph.setBounds (250, 230, 110, 20);
+    quality.setBounds (375, 230, 120, 20);
+    bands.setBounds (R - 230, 230, 230, 20);
+
+    const int colW = 188, gap = (R - L - 3 * colW) / 2;
+    const int x0 = L, x1 = L + colW + gap, x2 = L + 2 * (colW + gap);
+    const int rowY[3] = { 266, 340, 414 };
+
+    // row A
+    gate.setBounds (x0, rowY[0], colW, 44);
+    position.setBounds (x2, rowY[0], colW, 44);
+    // row C
+    shapeFreq.setBounds (x0, rowY[2], colW, 44);
+    speed.setBounds (x2, rowY[2], colW, 44);
+
+    // LFO shape icons (centre column)
+    const int bs = 38, bg = 8;
+    auto centreRow = [&] (int y, std::initializer_list<IconButton*> btns)
     {
-        auto a = left.removeFromTop (28);
-        L[i]->label.setBounds (a.removeFromLeft (64));
-        L[i]->slider.setBounds (a);
-        auto b = right.removeFromTop (28);
-        R[i]->label.setBounds (b.removeFromLeft (64));
-        R[i]->slider.setBounds (b);
+        const int total = (int) btns.size() * bs + ((int) btns.size() - 1) * bg;
+        int x = x1 + (colW - total) / 2;
+        for (auto* b : btns) { b->setBounds (x, y, bs, bs); x += bs + bg; }
+    };
+    centreRow (rowY[0] + 26, { &lfoTri, &lfoSaw, &lfoSine });
+    centreRow (rowY[2] + 26, { &motionDown, &motionRight });
+    lblLfo = { x1, rowY[0] - 2, colW, 24 };
+    lblMotion = { x1, rowY[2] - 2, colW, 24 };
+    lblShape = { x0, rowY[1], 80, 22 };
+    skew.setBounds (x1, rowY[1] - 2, colW, 58);
+
+    // shape row (left)
+    {
+        const int bw = 34, g2 = 4;
+        int x = x0;
+        for (auto* b : { &shSine, &shSaw, &shSquare, &shNoise, &shReset })
+        {
+            b->setBounds (x, rowY[1] + 26, bw, bw);
+            x += bw + g2;
+        }
+        load.setBounds (x0 + colW - 40, rowY[1], 40, 22);
+        save.setBounds (x0 + colW - 40 - 46, rowY[1], 44, 22);
     }
+
+    // direction / timing (right)
+    direction.setBounds (x2, rowY[1] - 2, colW / 2 + 6, 58);
+    timing.setBounds (x2 + colW / 2 + 6, rowY[1] - 2, colW - colW / 2 - 6, 58);
 }

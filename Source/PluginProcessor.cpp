@@ -1,29 +1,29 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Shared.h"
 
 using namespace juce;
 
 static const int kBands[3] = { 256, 512, 1024 };
 static const int kOverlap[2] = { 2, 4 };
-// beats (quarter notes) per LFO cycle for the synced mode, slowest -> fastest (approximation, see docs/DSP_SPEC.md)
-static const double kSyncBeats[10] = { 32, 16, 8, 4, 2, 1, 0.5, 0.25, 0.125, 0.0625 };
 
 AudioProcessorValueTreeState::ParameterLayout RecolorProcessor::createLayout()
 {
     using P = AudioParameterFloat;
     std::vector<std::unique_ptr<RangedAudioParameter>> p;
     p.push_back (std::make_unique<P> (ParameterID { "speed", 1 }, "LFO Speed", NormalisableRange<float> (0.99f, 12.f), 6.5f));
-    p.push_back (std::make_unique<P> (ParameterID { "position", 1 }, "LFO Position", NormalisableRange<float> (0.f, 1.f), 0.f));
+    p.push_back (std::make_unique<P> (ParameterID { "position", 1 }, "LFO Position", NormalisableRange<float> (0.f, 1.f), 1.f));
     p.push_back (std::make_unique<P> (ParameterID { "skew", 1 }, "Skew", NormalisableRange<float> (0.01f, 4.f, 0.f, 0.5f), 1.f));
     p.push_back (std::make_unique<P> (ParameterID { "gate", 1 }, "Spectral Gate", NormalisableRange<float> (0.f, 1.f), 0.f));
     p.push_back (std::make_unique<P> (ParameterID { "attack", 1 }, "Smoothing Attack", NormalisableRange<float> (0.f, 100.f), 0.f));
     p.push_back (std::make_unique<P> (ParameterID { "decay", 1 }, "Smoothing Decay", NormalisableRange<float> (0.f, 100.f), 0.f));
     p.push_back (std::make_unique<P> (ParameterID { "gain", 1 }, "Gain", NormalisableRange<float> (-24.f, 24.f), 0.f));
     p.push_back (std::make_unique<P> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.f, 100.f), 100.f));
-    p.push_back (std::make_unique<P> (ParameterID { "shapeFreq", 1 }, "Shape Frequency", NormalisableRange<float> (0.01f, 160.f, 0.f, 0.4f), 4.f));
+    p.push_back (std::make_unique<P> (ParameterID { "shapeFreq", 1 }, "Shape Frequency", NormalisableRange<float> (0.f, 1.f), 0.47f));
+    p.push_back (std::make_unique<P> (ParameterID { "zoom", 1 }, "Zoom", NormalisableRange<float> (1.f, 100.f), 100.f));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "bands", 1 }, "Bands", StringArray { "256", "512", "1024" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "quality", 1 }, "Quality", StringArray { "2x", "4x" }, 1));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "lfoShape", 1 }, "LFO Shape", StringArray { "Saw", "Triangle", "Sine" }, 2));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "lfoShape", 1 }, "LFO Shape", StringArray { "Saw", "Triangle", "Sine" }, 1));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "sync", 1 }, "Sync", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "reverse", 1 }, "Direction", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "motion", 1 }, "Motion", false));
@@ -41,6 +41,7 @@ RecolorProcessor::RecolorProcessor()
       apvts (*this, nullptr, "STATE", createLayout())
 {
     for (auto& c : curve) c.store (0.f);
+    for (auto& m : maskView) m.store (0.f);
     for (int b = 0; b < 3; ++b)
         for (int q = 0; q < 2; ++q)
             engines[b][q] = std::make_unique<recolor::SpectralEngine> (kBands[b], kOverlap[q]);
@@ -62,6 +63,7 @@ int RecolorProcessor::bandsIndex() const
 void RecolorProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     sr = sampleRate;
+    sampleRateHz.store (sampleRate);
     for (auto& row : engines)
         for (auto& e : row) e->reset();
     for (auto& r : dryRing) r.assign (4096, 0.f);
@@ -128,14 +130,14 @@ void RecolorProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     const float speed = get ("speed");
     if (get ("sync") > 0.5f)
     {
-        const double t = (speed - 0.99) / (12.0 - 0.99);
-        const int idx = juce::jlimit (0, 9, (int) std::floor (std::pow (t, 0.2) * 9.999));
-        rateHz = (bpm / 60.0) / kSyncBeats[idx];
+        rateHz = (bpm / 60.0) / recolor::kSyncBeats[recolor::syncIndex (speed)];
     }
     else rateHz = speed;
     const double dir = get ("reverse") > 0.5f ? -1.0 : 1.0;
     fp.lfoIncPerHop = dir * rateHz * (double) eng.getHop() / sr;
     eng.setParams (fp);
+    eng.setMaskOut (maskView.data());
+    hopSamples.store (eng.getHop());
 
     const float* inL = buffer.getReadPointer (0);
     const float* inR = buffer.getReadPointer (juce::jmin (1, buffer.getNumChannels() - 1));

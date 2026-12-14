@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_dsp/juce_dsp.h>
+#include <atomic>
 #include <complex>
 #include <vector>
 
@@ -35,6 +36,7 @@ public:
     void reset();
     void resetPhase() noexcept { lfoPhase = 0.0; }
     void setParams (const FrameParams& p) noexcept { params = p; }
+    void setMaskOut (std::atomic<float>* out) noexcept { maskOut = out; } // kCurvePoints values, for the UI
 
     // sc may be nullptr
     void process (const float* inL, const float* inR, const float* sc,
@@ -57,5 +59,6 @@ private:
     int pos = 0, hopCount = 0;
     double lfoPhase = 0.0;
     FrameParams params;
+    std::atomic<float>* maskOut = nullptr;
 };
 }

@@ -37,6 +37,11 @@ public:
     std::array<std::atomic<float>, recolor::kCurvePoints> curve;
     void setCurveFromVector (const std::vector<float>& v);
 
+    // live data for the UI
+    std::array<std::atomic<float>, recolor::kCurvePoints> maskView;
+    std::atomic<int> hopSamples { 512 };
+    std::atomic<double> sampleRateHz { 44100.0 };
+
 private:
     void handleAsyncUpdate() override;
     int bandsIndex() const;

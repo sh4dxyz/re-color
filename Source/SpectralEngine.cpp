@@ -100,6 +100,10 @@ void SpectralEngine::buildMask()
         mask[(size_t) i] = (m > params.gate) ? m : 0.f;
     }
 
+    if (maskOut != nullptr)
+        for (int j = 0; j < kCurvePoints; ++j)
+            maskOut[j].store (mask[(size_t) (j * bins / kCurvePoints)], std::memory_order_relaxed);
+
     // vectral~ style rampsmooth: linear slew, N frames to cross 0..1
     const float upStep   = params.attackFrames > 0.5f ? 1.f / params.attackFrames : 1e9f;
     const float downStep = params.decayFrames  > 0.5f ? 1.f / params.decayFrames  : 1e9f;
