@@ -6,7 +6,7 @@
 
 namespace recolor
 {
-constexpr int kCurvePoints = 256;
+constexpr int kCurvePoints = 2048;   // curve resolution = largest band count; the UI shows one dot per band
 
 struct FrameParams
 {

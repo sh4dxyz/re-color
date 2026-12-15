@@ -12,23 +12,29 @@ float CurveEditor::zoomFraction() const
     return jlimit (0.01f, 1.f, proc.apvts.getRawParameterValue ("zoom")->load() / 100.f);
 }
 
+int CurveEditor::numBands() const
+{
+    static const int kN[4] = { 256, 512, 1024, 2048 };
+    return kN[jlimit (0, 3, (int) proc.apvts.getRawParameterValue ("bands")->load())];
+}
+
 void CurveEditor::updatePreview()
 {
     auto get = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
-    const int n = recolor::kCurvePoints;
+    const int n = numBands(), K = recolor::kCurvePoints;
     if (get ("morph") > 0.5f)
     {
-        for (int i = 0; i < n; ++i) preview[i] = proc.maskView[(size_t) i].load();
+        for (int i = 0; i < n; ++i) preview[i] = proc.maskView[(size_t) (i * K / n)].load();
         return;
     }
-    float c[recolor::kCurvePoints];
-    for (int i = 0; i < n; ++i) c[i] = proc.curve[(size_t) i].load();
+    static float c[recolor::kCurvePoints];
+    for (int i = 0; i < K; ++i) c[i] = proc.curve[(size_t) i].load();
     recolor::FrameParams fp;
     fp.lfoShape = (int) get ("lfoShape");
     fp.motion = get ("motion") > 0.5f ? 1 : 0;
     fp.gate = get ("gate");
     fp.skew = get ("skew");
-    fp.glitchy = get ("glitchy") > 0.5f;
+    fp.glitchy = false;
     fp.lfoOffset = get ("position");
     fp.curve = c;
     recolor::SpectralEngine::computeMask (fp, (double) proc.lfoPhaseView.load(), n, nullptr, preview);
@@ -37,12 +43,17 @@ void CurveEditor::updatePreview()
 void CurveEditor::timerCallback()
 {
     updatePreview();
-    const int n = recolor::kCurvePoints;
+    const int n = numBands(), K = recolor::kCurvePoints;
     const float z = zoomFraction();
     const float w = (float) getWidth();
+    if (n != lastBands)   // band count changed: snap the dots to the new grid instead of sliding
+    {
+        lastBands = n;
+        for (int i = 0; i < n; ++i) { shown[i] = proc.curve[(size_t) (i * K / n + K / (2 * n))].load(); live[i] = preview[i]; }
+    }
     for (int i = 0; i < n; ++i)
     {
-        shown[i] += (proc.curve[(size_t) i].load() - shown[i]) * 0.35f;
+        shown[i] += (proc.curve[(size_t) (i * K / n + K / (2 * n))].load() - shown[i]) * 0.35f;
         live[i]  += (preview[i] - live[i]) * 0.5f;
 
         float target = 1.f;
@@ -50,7 +61,7 @@ void CurveEditor::timerCallback()
         {
             const float x = ((float) i + 0.5f) / (float) n / z * w;
             const float d = (x - hoverX) / 26.f;
-            target = 1.f + 2.4f * std::exp (-d * d);
+            target = 1.f + 1.6f * std::exp (-d * d);
         }
         dotScale[i] += (target - dotScale[i]) * 0.3f;
     }
@@ -59,72 +70,100 @@ void CurveEditor::timerCallback()
 
 void CurveEditor::paint (Graphics& g)
 {
-    const int n = recolor::kCurvePoints;
+    const int n = numBands();
     const float z = zoomFraction();
     auto area = getLocalBounds().toFloat();
     const float baseY = area.getBottom() - 3.f;
     const float top = area.getY() + 6.f;
-    const float colW = area.getWidth() / ((float) n * z);
+    const float spacing = area.getWidth() / ((float) n * z);
+    const float rad = jlimit (0.9f, 1.9f, spacing * 0.5f);
 
     for (int i = 0; i < n; ++i)
     {
         const float xn = ((float) i + 0.5f) / (float) n / z;
         if (xn > 1.f) break;
         const float x = area.getX() + xn * area.getWidth();
-
-        // gate line: gaps where the band is muted
         const float m = preview[i];
+
+        // gate row (dots): a gap where the band is muted
         if (m > 0.001f)
         {
-            g.setColour (ui::amber.withAlpha (0.45f + 0.55f * jmin (1.f, live[i])));
-            g.fillRect (x - colW * 0.5f, baseY - 1.f, colW + 0.5f, 2.f);
+            g.setColour (ui::amber.withAlpha (0.4f + 0.5f * jmin (1.f, live[i])));
+            g.fillEllipse (x - rad * 0.8f, baseY - rad * 0.8f, rad * 1.6f, rad * 1.6f);
         }
 
-        // drawn curve
-        const float y = baseY - 4.f - shown[i] * (baseY - 4.f - top);
-        const float rad = 1.7f * dotScale[i];
-        g.setColour (ui::teal.withAlpha (jlimit (0.45f, 1.f, 0.55f + 0.2f * dotScale[i])));
-        g.fillEllipse (x - rad, y - rad, rad * 2.f, rad * 2.f);
+        // drawn curve (teal dots, one per band)
+        const float y = baseY - 6.f - shown[i] * (baseY - 6.f - top);
+        const float r = rad * dotScale[i];
+        g.setColour (ui::teal.withAlpha (jlimit (0.45f, 1.f, 0.55f + 0.25f * dotScale[i])));
+        g.fillEllipse (x - r, y - r, r * 2.f, r * 2.f);
 
-        // animated live gain
+        // live animated gain (cream dots, one per band)
         if (m > 0.001f)
         {
-            const float yl = baseY - 4.f - jlimit (0.f, 1.f, live[i]) * (baseY - 4.f - top);
-            g.setColour (ui::cream.withAlpha (0.85f));
-            g.fillEllipse (x - 1.2f, yl - 1.2f, 2.4f, 2.4f);
+            const float yl = baseY - 6.f - jlimit (0.f, 1.f, live[i]) * (baseY - 6.f - top);
+            g.setColour (ui::cream.withAlpha (0.9f));
+            g.fillEllipse (x - rad * 0.8f, yl - rad * 0.8f, rad * 1.6f, rad * 1.6f);
         }
     }
 }
 
 void CurveEditor::paintAt (const MouseEvent& e)
 {
-    const int n = recolor::kCurvePoints;
+    const int K = recolor::kCurvePoints, n = numBands();
     const float z = zoomFraction();
     auto area = getLocalBounds().toFloat();
-    const int idx = jlimit (0, n - 1, (int) (e.position.x / area.getWidth() * z * (float) n));
-    const float top = area.getY() + 6.f, bottom = area.getBottom() - 7.f;
+    const float frac = jlimit (0.f, 0.99999f, e.position.x / area.getWidth() * z);
+    const float top = area.getY() + 6.f, bottom = area.getBottom() - 9.f;
     float v = jlimit (0.f, 1.f, (bottom - e.position.y) / (bottom - top));
     if (proc.apvts.getRawParameterValue ("snap")->load() > 0.5f)
         v = std::round (v * 16.f) / 16.f;
 
+    const bool glitchy = proc.apvts.getRawParameterValue ("glitchy")->load() > 0.5f;
+    const int units = glitchy ? n : K;            // glitchy works band by band, normal draws a continuous line
+    const int idx = jlimit (0, units - 1, (int) (frac * (float) units));
     const int from = lastIdx < 0 ? idx : lastIdx;
     const float v0 = lastIdx < 0 ? v : lastVal;
     const int lo = jmin (from, idx), hi = jmax (from, idx);
-    for (int i = lo; i <= hi; ++i)
+
+    if (! glitchy)
     {
-        const float t = hi == lo ? 1.f : (float) (i - from) / (float) (idx - from);
-        proc.curve[(size_t) i].store (v0 + (v - v0) * jlimit (0.f, 1.f, t));
+        for (int i = lo; i <= hi; ++i)
+        {
+            const float t = hi == lo ? 1.f : (float) (i - from) / (float) (idx - from);
+            proc.curve[(size_t) i].store (v0 + (v - v0) * jlimit (0.f, 1.f, t));
+        }
+    }
+    else
+    {
+        // decoded from the original "glitch mode" patch: every point drawn along the path is set normally,
+        // and the same value is also written to a band chosen at random in the next 50 (wrapped around)
+        const int step = K / n;
+        auto setBand = [this, step] (int band, float val)
+        {
+            for (int k = 0; k < step; ++k) proc.curve[(size_t) (band * step + k)].store (val);
+        };
+        for (int j = lo; j <= hi; ++j)
+        {
+            const float t = hi == lo ? 1.f : jlimit (0.f, 1.f, (float) (j - from) / (float) (idx - from));
+            const float tv = v0 + (v - v0) * t;
+            setBand (j, tv);
+            int r = j + rng.nextInt (50);
+            if (r >= n) r -= n;
+            setBand (jlimit (0, n - 1, r), tv);
+        }
     }
     lastIdx = idx; lastVal = v;
+    proc.shapeKind.store (-1);   // hand drawn: Shape Freq must not overwrite it
 }
 
 void CurveEditor::fillShape (int kind)
 {
-    lastShape = kind < 4 ? kind : -1;
+    proc.shapeKind.store (kind < 4 ? kind : -1);
     const float f = 0.01f + 159.99f * proc.apvts.getRawParameterValue ("shapeFreq")->load();
     const bool snap = proc.apvts.getRawParameterValue ("snap")->load() > 0.5f;
-    Random rng (12345);   // fixed seed: moving Shape Freq changes the noise smoothly instead of flickering
-    float held = rng.nextFloat();
+    Random noiseRng (12345);   // fixed seed: moving Shape Freq changes the noise smoothly instead of flickering
+    float held = noiseRng.nextFloat();
     int lastSeg = -1;
     for (int i = 0; i < recolor::kCurvePoints; ++i)
     {
@@ -139,7 +178,7 @@ void CurveEditor::fillShape (int kind)
             case 3:
             {
                 const int seg = (int) x;           // sample & hold: Shape Freq = number of steps
-                while (lastSeg < seg) { held = rng.nextFloat(); ++lastSeg; }
+                while (lastSeg < seg) { held = noiseRng.nextFloat(); ++lastSeg; }
                 v = held;
                 break;
             }
@@ -168,7 +207,7 @@ RecolorEditor::RecolorEditor (RecolorProcessor& p)
       morph (par ("morph"), "Morph", { "Off", "On" }, false, 50),
       quality (par ("quality"), "Quality", { "Low", "High" }, false, 56),
       direction (par ("reverse"), "Direction", { "Forward", "Reverse" }, true),
-      timing (par ("sync"), "Timing", { "Free", "Sync" }, true, 70, Justification::centredRight),
+      timing (par ("sync"), "Timing", { "Sec", "Sync" }, true, 70, Justification::centredRight),
       gate (par ("gate"), "Spectral Gate", [] (float v) { return String (roundToInt (v * 100.f)) + "%"; }),
       position (par ("position"), "LFO Position", [] (float v) { return String (roundToInt (v * 100.f)) + "%"; }),
       shapeFreq (par ("shapeFreq"), "Shape Freq", [] (float v) { return String (roundToInt (v * 100.f)) + "%"; }),
@@ -176,6 +215,7 @@ RecolorEditor::RecolorEditor (RecolorProcessor& p)
                  if (proc.apvts.getRawParameterValue ("sync")->load() > 0.5f)
                      return String (recolor::kSyncLabels[recolor::syncIndex (v)]);
                  return String (v, 2) + " Hz"; }),
+      snap (par ("snap"), "snap"),
       lfoAtt (par ("lfoShape"), [this] (float v) {
                   const int i = roundToInt (v);   // 0 saw, 1 triangle, 2 sine
                   lfoTri.setSelected (i == 1); lfoSaw.setSelected (i == 0); lfoSine.setSelected (i == 2); }),
@@ -187,7 +227,7 @@ RecolorEditor::RecolorEditor (RecolorProcessor& p)
     for (Component* c : std::initializer_list<Component*> { &curve, &mix, &out, &attack, &decay, &zoom, &skew, &drawMode, &bands,
                                                               &morph, &quality, &direction, &timing, &gate, &position, &shapeFreq, &speed,
                                                               &lfoTri, &lfoSaw, &lfoSine, &motionDown, &motionRight,
-                                                              &shSine, &shSaw, &shSquare, &shNoise, &shReset, &save, &load })
+                                                              &shSine, &shSaw, &shSquare, &shNoise, &shReset, &save, &load, &snap })
         addAndMakeVisible (c);
 
     lfoTri.onClick  = [this] { lfoAtt.setValueAsCompleteGesture (1.f); };
@@ -288,6 +328,7 @@ void RecolorEditor::resized()
     // row C
     shapeFreq.setBounds (x0, rowY[2], colW, 44);
     speed.setBounds (x2, rowY[2], colW, 44);
+    snap.setBounds (x0 + 100, rowY[2], 44, 22);
 
     // LFO shape icons (centre column)
     const int bs = 38, bg = 8;

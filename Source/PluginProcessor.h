@@ -36,6 +36,7 @@ public:
     // the drawn curve (shared with the editor)
     std::array<std::atomic<float>, recolor::kCurvePoints> curve;
     void setCurveFromVector (const std::vector<float>& v);
+    std::atomic<int> shapeKind { -1 };   // last preset shape (sine/saw/square/noise) Shape Freq re-generates; -1 = hand drawn
 
     // live data for the UI
     std::array<std::atomic<float>, recolor::kCurvePoints> maskView;

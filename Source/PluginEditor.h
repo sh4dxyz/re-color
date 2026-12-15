@@ -287,6 +287,27 @@ private:
     bool selected = false;
 };
 
+// small on/off word (e.g. "snap"): dim when off, bright when on
+class SwitchText : public juce::Component
+{
+public:
+    SwitchText (juce::RangedAudioParameter& p, juce::String t) : b (p, *this), label (std::move (t)) {}
+    void paint (juce::Graphics& g) override
+    {
+        g.setFont (ui::font (15.f));
+        g.setColour (b.value > 0.5f ? ui::amber : ui::dim);
+        g.drawText (label, getLocalBounds(), juce::Justification::centredLeft);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (getLocalBounds().contains (e.getPosition()))
+            b.att.setValueAsCompleteGesture (b.value > 0.5f ? 0.f : 1.f);
+    }
+private:
+    ui::Bound b;
+    juce::String label;
+};
+
 class ClickText : public juce::Component
 {
 public:
@@ -320,9 +341,10 @@ public:
     void mouseUp (const juce::MouseEvent&) override { lastIdx = -1; }
     void mouseDoubleClick (const juce::MouseEvent&) override { fillShape (4); }
     void fillShape (int kind);
-    void regenerate() { if (lastShape >= 0) fillShape (lastShape); }
+    void regenerate() { const int k = proc.shapeKind.load(); if (k >= 0) fillShape (k); }
 
 private:
+    int numBands() const;
     void updatePreview();
     void timerCallback() override;
     void hover (const juce::MouseEvent& e) { hovering = true; hoverX = e.position.x; hoverY = e.position.y; }
@@ -334,7 +356,8 @@ private:
     float lastVal = 0.f;
     bool hovering = false;
     float hoverX = 0.f, hoverY = 0.f;
-    int lastShape = -1;
+    int lastBands = -1;
+    juce::Random rng;
     float preview[recolor::kCurvePoints] {};
     float shown[recolor::kCurvePoints] {}, live[recolor::kCurvePoints] {}, dotScale[recolor::kCurvePoints] {};
 };
@@ -363,6 +386,7 @@ private:
     IconButton motionDown { ui::Icon::ArrowDown }, motionRight { ui::Icon::ArrowRight };
     IconButton shSine { ui::Icon::Sine }, shSaw { ui::Icon::Saw }, shSquare { ui::Icon::Square }, shNoise { ui::Icon::Noise }, shReset { ui::Icon::Cross };
     ClickText save { "Save" }, load { "Load" };
+    SwitchText snap;
     juce::ParameterAttachment lfoAtt, motionAtt, syncWatch, shapeWatch;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> lblLfo, lblShape, lblMotion;

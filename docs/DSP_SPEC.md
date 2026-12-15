@@ -17,7 +17,7 @@ Chaîne : plugin~ (3 canaux : L, R, sidechain) -> [shelf "hs" pré-FFT] -> poly~
 
 ## Points NON déterminés (à valider contre l'original)
 1. shelf pré-FFT "hs" (coeff.shelf, 700 Hz) : non reproduit
-2. Mode glitchy : patch "glitch mode" non décodé -> ici lecture sans interpolation
+2. (résolu) Draw Mode Glitchy = comportement de DESSIN uniquement : chaque point tracé est posé normalement, et la même valeur est écrite sur une bande tirée au hasard dans les 50 suivantes (wrap). N'affecte pas le son.
 3. Divisions du LFO synchronisé (calcLfoTimes) : table approximative
-4. Skew : effet exact sur l'axe de lecture de la courbe
+4. (résolu) Time Skew = exposant appliqué aux valeurs de la courbe (valeur^skew)
 5. Normalisation pfft~ / fenêtre : Hann analyse+synthèse, gain unité calibré

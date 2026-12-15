@@ -119,7 +119,7 @@ void RecolorProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     fp.motion = get ("motion") > 0.5f ? 1 : 0;
     fp.gate = get ("gate");
     fp.skew = get ("skew");
-    fp.glitchy = get ("glitchy") > 0.5f;
+    fp.glitchy = false;   // Draw Mode only changes how the curve is drawn
     fp.morph = get ("morph") > 0.5f && getBusesLayout().getChannelSet (true, 1).size() > 0;
     fp.attackFrames = get ("attack");
     fp.decayFrames = get ("decay");
@@ -192,8 +192,16 @@ void RecolorProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
 
 void RecolorProcessor::setCurveFromVector (const std::vector<float>& v)
 {
-    for (int i = 0; i < recolor::kCurvePoints && i < (int) v.size(); ++i)
-        curve[(size_t) i].store (jlimit (0.f, 1.f, v[(size_t) i]));
+    const int K = recolor::kCurvePoints, n = (int) v.size();
+    if (n == 0) return;
+    for (int i = 0; i < K; ++i)
+    {
+        // resample (old presets / shapes may hold fewer points)
+        const float f = n == 1 ? 0.f : (float) i / (float) (K - 1) * (float) (n - 1);
+        const int i0 = jlimit (0, n - 1, (int) f), i1 = jmin (i0 + 1, n - 1);
+        const float t = f - (float) i0;
+        curve[(size_t) i].store (jlimit (0.f, 1.f, v[(size_t) i0] + (v[(size_t) i1] - v[(size_t) i0]) * t));
+    }
 }
 
 AudioProcessorEditor* RecolorProcessor::createEditor() { return new RecolorEditor (*this); }
@@ -204,6 +212,7 @@ void RecolorProcessor::getStateInformation (MemoryBlock& dest)
     String s;
     for (auto& c : curve) s << String (c.load(), 4) << " ";
     state.setProperty ("curve", s.trim(), nullptr);
+    state.setProperty ("shapeKind", shapeKind.load(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -218,6 +227,7 @@ void RecolorProcessor::setStateInformation (const void* data, int size)
             std::vector<float> v;
             for (auto& tok : t) v.push_back (tok.getFloatValue());
             if (! v.empty()) setCurveFromVector (v);
+            shapeKind.store ((int) vt.getProperty ("shapeKind", -1));
         }
 }
 
