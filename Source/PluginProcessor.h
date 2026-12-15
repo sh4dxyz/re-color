@@ -39,6 +39,7 @@ public:
 
     // live data for the UI
     std::array<std::atomic<float>, recolor::kCurvePoints> maskView;
+    std::atomic<float> lfoPhaseView { 0.f };
     std::atomic<int> hopSamples { 512 };
     std::atomic<double> sampleRateHz { 44100.0 };
 
@@ -46,7 +47,7 @@ private:
     void handleAsyncUpdate() override;
     int bandsIndex() const;
 
-    std::unique_ptr<recolor::SpectralEngine> engines[3][2]; // [bands][quality]
+    std::unique_ptr<recolor::SpectralEngine> engines[4][2]; // [bands][quality]
     int activeBands = -1, activeQuality = -1;
 
     std::array<float, recolor::kCurvePoints> curveCopy {};

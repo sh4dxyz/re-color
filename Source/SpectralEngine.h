@@ -35,6 +35,7 @@ public:
     void setOverlap (int newOverlap);
     void reset();
     void resetPhase() noexcept { lfoPhase = 0.0; }
+    double getLfoPhase() const noexcept { return lfoPhase; }
     void setParams (const FrameParams& p) noexcept { params = p; }
     void setMaskOut (std::atomic<float>* out) noexcept { maskOut = out; } // kCurvePoints values, for the UI
 
@@ -42,10 +43,12 @@ public:
     void process (const float* inL, const float* inR, const float* sc,
                   float* outL, float* outR, int numSamples);
 
+    // gain mask (0..1 per band) for the given LFO phase: shared by the audio engine and the UI preview
+    static void computeMask (const FrameParams& p, double lfoPhase, int bins, const float* scAmp, float* out);
+
 private:
     void runFrame();
     void buildMask();
-    float readCurve (float x) const noexcept;
 
     int bins, fftSize, overlap, hop;
     juce::dsp::FFT fft;

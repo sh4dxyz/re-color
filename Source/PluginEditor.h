@@ -320,8 +320,10 @@ public:
     void mouseUp (const juce::MouseEvent&) override { lastIdx = -1; }
     void mouseDoubleClick (const juce::MouseEvent&) override { fillShape (4); }
     void fillShape (int kind);
+    void regenerate() { if (lastShape >= 0) fillShape (lastShape); }
 
 private:
+    void updatePreview();
     void timerCallback() override;
     void hover (const juce::MouseEvent& e) { hovering = true; hoverX = e.position.x; hoverY = e.position.y; }
     void paintAt (const juce::MouseEvent&);
@@ -332,6 +334,8 @@ private:
     float lastVal = 0.f;
     bool hovering = false;
     float hoverX = 0.f, hoverY = 0.f;
+    int lastShape = -1;
+    float preview[recolor::kCurvePoints] {};
     float shown[recolor::kCurvePoints] {}, live[recolor::kCurvePoints] {}, dotScale[recolor::kCurvePoints] {};
 };
 
@@ -359,7 +363,7 @@ private:
     IconButton motionDown { ui::Icon::ArrowDown }, motionRight { ui::Icon::ArrowRight };
     IconButton shSine { ui::Icon::Sine }, shSaw { ui::Icon::Saw }, shSquare { ui::Icon::Square }, shNoise { ui::Icon::Noise }, shReset { ui::Icon::Cross };
     ClickText save { "Save" }, load { "Load" };
-    juce::ParameterAttachment lfoAtt, motionAtt, syncWatch;
+    juce::ParameterAttachment lfoAtt, motionAtt, syncWatch, shapeWatch;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> lblLfo, lblShape, lblMotion;
 

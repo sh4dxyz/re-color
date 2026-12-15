@@ -55,13 +55,13 @@ void SpectralEngine::reset()
     pos = 0; hopCount = 0;
 }
 
-float SpectralEngine::readCurve (float x) const noexcept
+static float readCurveImpl (const FrameParams& p, float x) noexcept
 {
-    const float* c = params.curve;
+    const float* c = p.curve;
     if (c == nullptr) return 0.f;
     x = juce::jlimit (0.f, 0.99999f, x);
     float v;
-    if (params.glitchy)
+    if (p.glitchy)
     {
         v = c[(int) (x * (float) kCurvePoints)];
     }
@@ -74,17 +74,16 @@ float SpectralEngine::readCurve (float x) const noexcept
         v = c[i0] + (c[i1] - c[i0]) * t;
     }
     // "Time Skew" in the original = exponent applied to the drawn values (scale 0 1 0 1 skew)
-    return params.skew != 1.f ? std::pow (juce::jmax (v, 0.f), params.skew) : v;
+    return p.skew != 1.f ? std::pow (juce::jmax (v, 0.f), p.skew) : v;
 }
 
-void SpectralEngine::buildMask()
+void SpectralEngine::computeMask (const FrameParams& p, double lfoPhase, int bins, const float* scAmp, float* out)
 {
-    const float lfo = (float) lfoPhase + params.lfoOffset;
+    const float lfo = (float) lfoPhase + p.lfoOffset;
     const float scNorm = 1.f / ((float) bins * (bins > 1000 ? 0.0425f : 0.0625f));
     const float invBins = 1.f / (float) bins;
-
     // the gen~ phasor keeps running across the bins of a frame: small phase gradient along the spectrum
-    const float binInc = (float) (params.lfoIncPerHop / (double) bins);
+    const float binInc = (float) (p.lfoIncPerHop / (double) bins);
 
     for (int i = 0; i < bins; ++i)
     {
@@ -92,21 +91,22 @@ void SpectralEngine::buildMask()
         const float li = lfo + (float) i * binInc;
 
         float m;
-        if (params.morph)
-        {
-            m = scAmp[(size_t) i] * scNorm * readCurve (x);
-        }
-        else if (params.motion == 0)
-        {
-            m = lfoShapeFn (li + readCurve (x), params.lfoShape);
-        }
+        if (p.morph)
+            m = (scAmp != nullptr ? scAmp[i] : 0.f) * scNorm * readCurveImpl (p, x);
+        else if (p.motion == 0)
+            m = lfoShapeFn (li + readCurveImpl (p, x), p.lfoShape);
         else
         {
-            const float p = std::fmod ((float) i + lfoShapeFn (li, params.lfoShape) * (float) bins, (float) (bins - 1));
-            m = readCurve (p * invBins);
+            const float q = std::fmod ((float) i + lfoShapeFn (li, p.lfoShape) * (float) bins, (float) (bins - 1));
+            m = readCurveImpl (p, q * invBins);
         }
-        mask[(size_t) i] = (m > params.gate) ? m : 0.f;
+        out[i] = (m > p.gate) ? m : 0.f;
     }
+}
+
+void SpectralEngine::buildMask()
+{
+    computeMask (params, lfoPhase, bins, scAmp.data(), mask.data());
 
     if (maskOut != nullptr)
         for (int j = 0; j < kCurvePoints; ++j)

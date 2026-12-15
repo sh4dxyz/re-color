@@ -4,7 +4,7 @@
 
 using namespace juce;
 
-static const int kBands[3] = { 256, 512, 1024 };
+static const int kBands[4] = { 256, 512, 1024, 2048 };
 static const int kOverlap[2] = { 2, 4 };
 
 AudioProcessorValueTreeState::ParameterLayout RecolorProcessor::createLayout()
@@ -21,7 +21,7 @@ AudioProcessorValueTreeState::ParameterLayout RecolorProcessor::createLayout()
     p.push_back (std::make_unique<P> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.f, 100.f), 100.f));
     p.push_back (std::make_unique<P> (ParameterID { "shapeFreq", 1 }, "Shape Frequency", NormalisableRange<float> (0.f, 1.f), 0.47f));
     p.push_back (std::make_unique<P> (ParameterID { "zoom", 1 }, "Zoom", NormalisableRange<float> (1.f, 100.f), 100.f));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "bands", 1 }, "Bands", StringArray { "256", "512", "1024" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "bands", 1 }, "Bands", StringArray { "256", "512", "1024", "2048" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "quality", 1 }, "Quality", StringArray { "2x", "4x" }, 1));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "lfoShape", 1 }, "LFO Shape", StringArray { "Saw", "Triangle", "Sine" }, 1));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "sync", 1 }, "Sync", true));
@@ -42,7 +42,7 @@ RecolorProcessor::RecolorProcessor()
 {
     for (auto& c : curve) c.store (0.f);
     for (auto& m : maskView) m.store (0.f);
-    for (int b = 0; b < 3; ++b)
+    for (int b = 0; b < 4; ++b)
         for (int q = 0; q < 2; ++q)
             engines[b][q] = std::make_unique<recolor::SpectralEngine> (kBands[b], kOverlap[q]);
 }
@@ -57,7 +57,7 @@ bool RecolorProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 
 int RecolorProcessor::bandsIndex() const
 {
-    return (int) *apvts.getRawParameterValue ("bands");
+    return juce::jlimit (0, 3, (int) *apvts.getRawParameterValue ("bands"));
 }
 
 void RecolorProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -66,7 +66,7 @@ void RecolorProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sampleRateHz.store (sampleRate);
     for (auto& row : engines)
         for (auto& e : row) e->reset();
-    for (auto& r : dryRing) r.assign (4096, 0.f);
+    for (auto& r : dryRing) r.assign (16384, 0.f);
     dryPos = 0;
     wetL.assign ((size_t) samplesPerBlock + 64, 0.f);
     wetR.assign ((size_t) samplesPerBlock + 64, 0.f);
@@ -166,6 +166,7 @@ void RecolorProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     std::vector<float>& tmpL = wetL;
     std::vector<float>& tmpR = wetR;
     eng.process (inL, inR, sc, tmpL.data(), tmpR.data(), n);
+    lfoPhaseView.store ((float) eng.getLfoPhase());
 
     const float gainT = Decibels::decibelsToGain (get ("gain")) * (1.f + 4.f * (get ("attack") / 100.f));
     const float mixT = get ("mix") / 100.f;
